@@ -1,0 +1,4 @@
+model,accuracy,roc_auc,pr_auc,recall_churn,precision_churn,cohen_kappa,cv_roc_auc,cv_pr_auc
+lightgbm,0.9643,0.9193,0.879,0.8,0.9375,0.8429,0.9214,0.8781
+random_forest,0.9633,0.9108,0.8621,0.8,0.9302,0.8392,0.9181,0.8566
+logistic_regression,0.7413,0.8001,0.416,0.7467,0.3209,0.3134,0.8365,0.4681

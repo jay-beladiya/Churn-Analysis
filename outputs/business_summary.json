@@ -1,0 +1,10 @@
+{
+  "best_model": "lightgbm",
+  "best_threshold_row": {
+    "threshold": 0.35,
+    "targeted": 131.0,
+    "churners_caught": 123.0,
+    "recall": 0.82,
+    "expected_value_usd": 8450.0
+  }
+}

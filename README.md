@@ -1,45 +1,102 @@
-# Churn Analysis
+# Customer Churn Analysis and Prediction
 
-Predicting telecom customer churn from account and usage data, comparing three classifiers on a held-out split.
+Predicting which telecom customers are about to churn — and which ones are
+worth a retention offer — from account and usage data.
 
-## Data
+**v2 (current)** is a modular, reproducible rebuild: `src/` package,
+leak-proof pipelines, SMOTE applied correctly inside cross-validation,
+modern gradient boosting, SHAP explanations, and a threshold/business-value
+analysis. The original 2021 Kaggle notebook is preserved as
+`notebooks/v1_original.ipynb` (see "What v1 got wrong" below).
 
-Kaggle "Customer Churn Prediction 2020" dataset, included in this repo:
+## Dataset
 
-| File | Rows | Contents |
-|---|---|---|
-| `train.csv` | 4,250 | Customer features plus `churn` target |
-| `test.csv` | 750 | Customer features with `id` for submission |
-| `sampleSubmission.csv` | — | Submission format (`id`, `churn`) |
+`train.csv` — 4,250 customers, 19 features (account length, calling-plan
+flags, voicemail, day/evening/night/international minutes, calls and charges,
+customer-service calls), target `churn` (14.1% positive). `test.csv` is the
+original unlabelled scoring set (750 rows). `state` is dropped: it is a
+high-cardinality label with no stable meaning across carriers.
 
-Features cover account length, area code, international and voice-mail plans, voicemail count, day/evening/night/international minutes, calls and charges, and customer-service call count.
+## Results (v2, held-out test set)
 
-## Approach (`Churn Analysis.ipynb`)
+Protocol: stratified 75/25 split (seed 42), preprocessing + SMOTE inside an
+`imblearn` Pipeline so resampling only ever touches training data, 5-fold
+stratified CV on the training split for the AUC columns. Full table in
+`outputs/metrics.csv`.
 
-1. **Exploration** — distributions and churn breakdowns with Matplotlib and Seaborn.
-2. **Preprocessing** — categorical encoding (`category_encoders`, one-hot), MinMax scaling, train/test split, and SMOTE oversampling for the imbalanced churn class.
-3. **Models compared** — Support Vector Classifier (RBF), Random Forest, and XGBoost (`max_depth=7`, `n_estimators=200`, `learning_rate=0.01`).
-4. **Evaluation** — accuracy, classification report, confusion matrix, and Cohen's kappa; XGBoost predictions on `test.csv` form the submission.
+| Model | Accuracy | ROC-AUC | PR-AUC | Churn recall | Churn precision | CV ROC-AUC | CV PR-AUC |
+|---|---|---|---|---|---|---|---|
+| LightGBM | 0.964 | 0.919 | 0.879 | 0.80 | 0.94 | 0.921 | 0.878 |
+| Random Forest | 0.963 | 0.911 | 0.862 | 0.80 | 0.93 | 0.918 | 0.857 |
+| Logistic Regression | 0.741 | 0.800 | 0.416 | 0.75 | 0.32 | 0.837 | 0.468 |
 
-## Results (held-out split, 1,275 customers)
+XGBoost is included in `src/train.py` as an optional model (runs when the
+`xgboost` package is installed).
 
-| Model | Accuracy | Churn recall | Cohen's kappa |
-|---|---|---|---|
-| SVC (RBF) | 0.869 | 0.06 | 0.096 |
-| Random Forest | 0.934 | 0.52 | 0.649 |
-| XGBoost | 0.933 | 0.51 | 0.641 |
+For comparison, v1's best model (Random Forest) reported 0.934 accuracy with
+churn recall of only 0.52 — accuracy hid the fact that half of all churners
+were missed. v2's LightGBM catches 80% of churners at 94% precision.
 
-Random Forest scored highest overall; all models find churners harder to catch than non-churners, which is why churn recall and kappa are reported alongside accuracy.
+## What drives churn (SHAP)
 
-## Run
+Top drivers from the LightGBM model (`outputs/shap_importance.csv`,
+plot regenerated as `outputs/shap_summary.png`):
 
-The notebook was written for Kaggle (data under `/kaggle/input/customer-churn-prediction-2020/`). Locally, point the `read_csv` paths at this repo's `train.csv` / `test.csv`, then:
+1. Total day minutes
+2. Number of customer-service calls
+3. International plan (not having one)
+4. Total international calls
+5. Voice-mail plan (not having one)
+
+## The business question: who gets an offer?
+
+`src/explain.py` sweeps the decision threshold under a simple, stated value
+model — a retention offer costs $20 per targeted customer, saves 30% of
+targeted true churners, and a retained customer is worth $300
+(`outputs/threshold_sweep.csv`). Expected value peaks around a **0.35–0.45
+threshold** (≈ $8,450 expected value on the 1,063-customer test set,
+targeting 131 customers and catching 82% of churners) — slightly better than
+the default 0.50 threshold ($8,240). The assumptions are parameters in the
+script; change them and re-run.
+
+## Run it
 
 ```bash
-pip install pandas numpy matplotlib seaborn category-encoders imbalanced-learn scikit-learn xgboost jupyter
-jupyter notebook "Churn Analysis.ipynb"
+pip install -r requirements.txt
+PYTHONPATH=src python src/train.py      # writes outputs/metrics.csv + .json
+PYTHONPATH=src python src/explain.py    # SHAP + threshold sweep + plot
+pytest tests/                           # 3 tests: schema, feature split, pipeline fit
+streamlit run app.py                    # interactive churn-risk demo
 ```
 
-## Tech stack
+## What v1 got wrong (fixed in v2)
 
-Python, pandas, NumPy, scikit-learn, XGBoost, imbalanced-learn (SMOTE), Seaborn, Matplotlib.
+- **SMOTE never actually ran.** The v1 notebook created resampled arrays
+  (`x_train_s, y_train_s`) and then scaled and trained on the *original*
+  data. In v2 SMOTE is a pipeline step, applied inside each CV fold.
+- **Hard-coded Kaggle paths** (`/kaggle/input/...`) meant the notebook did
+  not run from this repo. v2 reads the CSVs committed here.
+- **No stratification, no ROC/PR-AUC, no tuning, no interpretation.** v1
+  compared models on accuracy alone, which is misleading at 14% churn.
+- **Feature names were lost** after encoding (`.values` flow), making the
+  model uninterpretable. v2 keeps names end-to-end, which is what makes the
+  SHAP analysis possible.
+
+## Layout
+
+```
+src/data.py       loading + target encoding + feature typing
+src/train.py      pipelines (preprocess + SMOTE + model), CV, held-out metrics
+src/explain.py    SHAP importances/plot + threshold & expected-value sweep
+app.py            Streamlit demo
+tests/            pytest smoke tests
+outputs/          metrics, SHAP table, threshold sweep (regenerated by the scripts)
+notebooks/        v1_original.ipynb — the original notebook, kept for reference
+```
+
+## Limitations
+
+Single carrier-style dataset from 2020; no tenure economics, competitor or
+satisfaction features. The value model in the threshold sweep is illustrative,
+not a finance forecast. Treat predictions as triage for a retention team, not
+as individual-level certainty.
